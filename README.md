@@ -8,6 +8,16 @@ extends it with a Transformer encoder. The work is split into two scripts:
 - **`analyze_results.py`** reads those saved results, without retraining, and runs the trading backtest and
   draws the architecture diagrams (steps 7–8).
 
+The training script keeps the run settings and coordinates these modules:
+
+- `experiment_data.py` loads quotes, builds features and labels, and creates chronological splits.
+- `experiment_models.py` fits the logistic baseline and shares tuning and seed averaging across the neural models.
+- `experiment_lstm.py` defines and trains the stateful LSTM.
+- `experiment_transformer.py` defines and trains the Transformer encoder.
+- `experiment_evaluation.py` scores forecasts, estimates uncertainty, and writes result tables.
+
+Both scripts use `experiment_plots.py` to render figures from prepared results.
+
 The task is to predict whether the S&P 500 will be up or down over the next trading month (21 trading
 days). The inputs are rolling returns, volatilities and trading volumes.
 
