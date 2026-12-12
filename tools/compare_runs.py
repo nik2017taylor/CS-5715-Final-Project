@@ -89,8 +89,11 @@ def compare_frames(a: pd.DataFrame, b: pd.DataFrame, rtol: float, atol: float) -
     return problems
 
 
-def compare_folders(reference: str, candidate: str, rtol: float = 0.0, atol: float = 0.0, learners=None) -> dict:
+def compare_folders(reference: str, candidate: str, rtol: float = 0.0, atol: float = 0.0, learners=None,
+                    ignore_columns=(), skip_files=()) -> dict:
     """Compares the result CSVs of two folders (only ``learners`` and the benchmarks, if given).
+
+    ``ignore_columns`` and ``skip_files`` leave out columns and files from the comparison.
 
     Returns:
         ``{file name: list of problems}`` for every result file found in either folder;
@@ -98,13 +101,18 @@ def compare_folders(reference: str, candidate: str, rtol: float = 0.0, atol: flo
     """
     report = {}
     for name in RESULT_FILES:
+        if name in skip_files:
+            continue
         a, b = load(reference, name), load(candidate, name)
         if a is None and b is None:
             continue
         if a is None or b is None:
             report[name] = [f"only in {'candidate' if a is None else 'reference'}"]
             continue
-        report[name] = compare_frames(keep_learners(a, learners), keep_learners(b, learners), rtol, atol)
+        a, b = keep_learners(a, learners), keep_learners(b, learners)
+        a = a[[c for c in a.columns if c not in ignore_columns]]
+        b = b[[c for c in b.columns if c not in ignore_columns]]
+        report[name] = compare_frames(a, b, rtol, atol)
     return report
 
 

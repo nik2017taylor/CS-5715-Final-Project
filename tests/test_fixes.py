@@ -116,7 +116,41 @@ def test_fixes_leave_lstm_and_transformer_results_unchanged(legacy, fixed_settin
     run_experiment.main(fixed_settings)
     plt.close("all")
 
-    report = compare_folders(legacy_dir, fixed_dir, learners=["LSTM", "Transformer"])
-    assert "results_table.csv" in report
+    # The random-signal check draws every strategy's random numbers from one stream. On the
+    # presentation's data the old baseline is constant and never draws; on these synthetic
+    # prices it trades, which shifts the stream. That case is tested on its own below, so it
+    # is left out here.
+    report = compare_folders(legacy_dir, fixed_dir, learners=["LSTM", "Transformer"],
+                             ignore_columns={"share_random_at_least_as_good"}, skip_files={"random_signal_test.csv"})
+    assert "results_table.csv" in report and "backtest_metrics.csv" in report
     assert not any(report.values()), {k: v for k, v in report.items() if v}
     assert compare_folders(legacy_dir, fixed_dir)["results_table.csv"]      # the baseline did change
+
+
+def test_fixes_leave_random_signal_results_unchanged(legacy, synthetic_prices, settings, fixed_settings, tmp_path):
+    """As on the presentation's data: the old baseline is constant, the new one trades, and the matched
+    Transformer is added. The LSTM's and Transformer's random-signal results must not change."""
+    import pandas as pd
+    import experiment_backtest as bt
+    from test_regression import fake_predictions
+
+    old_pred, seeds = fake_predictions(synthetic_prices)              # baseline constant at 0.62
+    new_pred = old_pred.copy()
+    rng = np.random.default_rng(7)
+    for mid in FEATURE_SETS:
+        new_pred[f"model{mid}_Baseline"] = np.clip(rng.normal(0.62, 0.05, len(new_pred)), 0.01, 0.99)
+        new_pred[f"model{mid}_Transformer-matched"] = np.clip(rng.normal(0.6, 0.08, len(new_pred)), 0.01, 0.99)
+    price = synthetic_prices["price"]
+
+    old_ids, old_learners = bt.model_columns(old_pred)
+    new_ids, new_learners = bt.model_columns(new_pred)
+    assert "Transformer-matched" in new_learners
+    old = bt.run_backtest(old_pred, seeds, price, old_ids, old_learners, 200, settings)
+    new = bt.run_backtest(new_pred, seeds, price, new_ids, new_learners, 200, fixed_settings)
+
+    def networks(df):
+        return df[df["learner"].isin(["LSTM", "Transformer", "Trend rule"])].reset_index(drop=True)
+
+    pd.testing.assert_frame_equal(networks(old["random"]), networks(new["random"]), check_exact=True)
+    pd.testing.assert_frame_equal(networks(old["table"]), networks(new["table"]), check_exact=True)
+    assert len(new["random"]) > len(old["random"])                    # the new strategies were checked too
