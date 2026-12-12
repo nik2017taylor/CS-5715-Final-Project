@@ -1,110 +1,150 @@
 # Predicting S&P 500 direction: LSTM replication vs. Transformer
 
 This project replicates D. Duemig, *Predicting stock prices with LSTM Networks* (Stanford CS230), and
-extends it with a Transformer encoder. The work is split into two scripts:
+compares the paper's stateful LSTM with a Transformer encoder and a logistic-regression baseline. The task is
+to predict whether the S&P 500 will be up or down over the next 21 trading days from rolling returns,
+volatilities and trading volumes.
 
-- **`replicate_lstm_vs_transformer.py`** downloads the data, trains and evaluates all three models, and saves the
-  results (steps 1–6 below).
-- **`analyze_results.py`** reads those saved results, without retraining, and runs the trading backtest and
-  draws the architecture diagrams (steps 7–8).
+The code is the modular version of `legacy/stock_lstm_transformer_v2.py`, the script that produced the
+presentation's results. With the same data, settings and library versions it produces identical results;
+the regression tests in `tests/` check this.
 
-The task is to predict whether the S&P 500 will be up or down over the next trading month (21 trading
-days). The inputs are rolling returns, volatilities and trading volumes.
-
-## What the scripts do
-
-1. **Data.** Downloads daily `^GSPC` quotes from 1980 with `yfinance` and caches them in `./data`.
-2. **Features.** Builds the paper's 69 features: summed log returns, volatility and average volume over
-   23 look-back windows of 1, 2, 3 and 4k weeks (k = 1…20).
-3. **Labels.** Labels each day by the sign of the log return over the next 21 trading days.
-4. **Split.** Holds out the last 10% of days as the test set. The rest is tuned with expanding-window
-   walk-forward cross-validation, with a 21-day purge gap between training and evaluation data.
-5. **Models.** Trains three models on each of the paper's 7 feature-set combinations:
-   - **Baseline:** logistic regression (Ridge / Lasso / Elastic Net), with standardisation or min-max
-     scaling.
-   - **LSTM:** a stateful LSTM, as in the paper, with batch size 1 and memory carried day to day.
-   - **Transformer:** a pre-norm encoder over the last *L* days of the same features.
-6. **Results table.** Reports dev/test accuracy and test AUC in the layout of the paper's Table 1, next to
-   the paper's numbers. Each AUC comes with a 95% moving-block bootstrap confidence interval, and the
-   Transformer is compared with each model using paired bootstrap tests.
-7. **Backtest.** Turns each model's probabilities into a long-or-cash position in the S&P 500 and
-   compares it with buy-and-hold. It reports CAGR, volatility, Sharpe ratio, maximum drawdown and
-   bootstrap CIs of the return differences.
-8. **Architecture figures.** Draws the LSTM and Transformer that were chosen, with parameter counts.
-
-## Setup
-
-```bash
-pip install -r requirements.txt
-```
-
-PyTorch for CPU is enough. If PyTorch is missing, only the baseline runs.
-
-## Running
-
-Run the two scripts in order from the same folder: in Spyder, open each one and press **F5**, or run:
-
-```bash
-python replicate_lstm_vs_transformer.py   # trains and evaluates; writes ./data and ./results
-python analyze_results.py                 # backtest and diagrams from ./results
-```
-
-You only need to rerun the first script when you change the models or data. The second takes seconds.
-
-Main settings, at the top of each file:
-
-| Setting | Script | Meaning |
-|---|---|---|
-| `RUN_MODE` | replicate | `"quick"` (pipeline check; about 75 min on a laptop CPU), `"standard"`, `"full"` |
-| `END_DATE` | replicate | `"2019-12-01"` matches the paper's ~10,000 rows; `None` uses data up to today |
-| `PURGE_GAP` | replicate | days dropped between training and evaluation data; `0` matches the paper |
-| `FEATURE_SETS_TO_RUN` | replicate | subset of the 7 models to run |
-| `THRESHOLD_MODE`, `COST_BPS` | analyze | trading rule: rolling-median or fixed 0.5 threshold; cost per switch |
-| `ARCH_MODEL_ID` | analyze | which feature-set model's architectures to draw (default 7, all features) |
-
-## Outputs (`./results`)
+## Repository layout
 
 | File | Contents |
 |---|---|
-| `results_table.csv` | accuracy, AUC and AUC confidence intervals per model |
-| `test_predictions.csv` | daily test-set probabilities for every model |
-| `chosen_hyperparameters.csv` | selected settings for each model |
-| `backtest_metrics.csv` | return, Sharpe ratio and drawdown of each trading strategy |
-| `test_auc_and_accuracy.png`, `roc_model_7.png` | classification results |
-| `backtest_equity_curves.png`, `backtest_sharpe.png` | trading results |
-| `architecture_comparison.png`, `how_models_read_time.png` | model diagrams |
+| `run_experiment.py` | **Run this.** Settings at the top; trains, evaluates and analyses everything |
+| `experiment_config.py` | All settings (`ExperimentSettings`), run-mode presets, constants |
+| `experiment_data.py` | Price download and cache, features, labels, chronological splits, Transformer windows |
+| `experiment_models.py` | Logistic baseline; tuning, temperature scaling and multi-seed refits of the networks |
+| `experiment_lstm.py` | Stateful LSTM (the paper's model) |
+| `experiment_transformer.py` | Transformer encoder over daily channels plus a context token |
+| `torch_runtime.py` | PyTorch device selection and seeding |
+| `experiment_evaluation.py` | AUC, accuracy, calibration scores, bootstrap intervals, result tables |
+| `experiment_backtest.py` | Calibration table, long-or-cash backtest, random-signal check, trend rule |
+| `experiment_cost.py` | Stage timings, `run_info.txt`, computational-cost report |
+| `experiment_plots.py` | All figures |
+| `experiment_compat.py` | scikit-learn and SciPy, with NumPy fallbacks when they are missing |
+| `tests/` | Regression, data-leakage and chronological-split tests |
+| `tools/compare_runs.py` | Checks that two result folders hold the same results |
+| `tools/pin_requirements.py` | Pins `requirements.txt` to the installed versions |
+| `legacy/` | `stock_lstm_transformer_v2.py` (reference for the tests) and the first version in `legacy/v1/` |
+| `presentation/` | Final presentation |
+
+## Setup
+
+Use a separate environment with the pinned versions. In the Anaconda Prompt:
+
+```bash
+conda create -n cs5715 python=3.12.7
+conda activate cs5715
+pip install -r requirements-dev.txt
+conda install spyder-kernels
+```
+
+In Spyder, choose **Tools → Preferences → Python interpreter → Use the following interpreter** and select the
+`python.exe` of the `cs5715` environment, then restart the kernel. This avoids mixing packages from Spyder's
+own Python with the project's.
+
+`requirements.txt` pins the versions recorded by the run behind the presentation (NumPy, pandas,
+scikit-learn, PyTorch). SciPy, Matplotlib and yfinance were not recorded by that run; `run_info.txt` records
+them now, and `python tools/pin_requirements.py` pins them in the current environment. The default `torch`
+wheel on Windows runs on the CPU, which is all this project needs. Without PyTorch only the baseline runs.
+
+## Reproducing the results
+
+1. Open `run_experiment.py` in Spyder and press **F5** (or run `python run_experiment.py`). The defaults are
+   the presentation's run: `RUN_MODE = "quick"`, all seven feature sets, seed 42. It takes about 25 minutes
+   on a laptop CPU.
+2. The first run downloads `^GSPC` from Yahoo Finance (1980-01-01 to 2019-12-01, end date exclusive) and
+   caches it in `./data`. Later runs, and the legacy script, read the same cache. `run_info.txt` records the
+   cache file's SHA-256 checksum, so you can tell whether two runs used the same snapshot.
+3. Results go to `./results_modular`. To redo only the analysis (backtest, calibration, figures) from saved
+   predictions, set `ANALYSIS_ONLY = True`.
+
+Other settings, with their meaning, are in `experiment_config.py` (`ExperimentSettings`). The most useful:
+
+| Setting | Meaning |
+|---|---|
+| `run_mode` | `"quick"` (presentation), `"standard"` (4 folds, 5 seeds), `"full"` (5 folds, 10 seeds; slow) |
+| `end_date` | `"2019-12-01"` matches the paper's ~10,000 rows; `None` uses data up to today |
+| `purge_gap` | rows dropped between training and evaluation data (21 = the label horizon) |
+| `volume_feature` | `"relative"` (volume relative to its 1-year average) or `"raw"` (the paper's) |
+| `threshold_mode`, `cost_bps` | trading rule: rolling-median or fixed 0.5 threshold; cost per switch |
+
+## Checking that the modular code matches the original
+
+**Tests.** Install `requirements-dev.txt`, then from the repository folder:
+
+```bash
+pytest tests                 # everything; several minutes with PyTorch
+pytest tests -m "not slow"   # skip the two end-to-end runs
+```
+
+| Test file | What it checks |
+|---|---|
+| `tests/test_regression.py` | Exact equality with `legacy/stock_lstm_transformer_v2.py`: features, labels and splits; every score; the baseline, LSTM and Transformer on **each of the seven feature sets** (tuning, temperature scaling and multi-seed refits); calibration and backtest; and a full end-to-end run of both scripts that must write identical result files |
+| `tests/test_leakage.py` | No information from after date t is used at t: features and labels under perturbation of later prices, scalers fitted on training rows only, models unaffected by test-period and purged labels, Transformer windows ending on the forecast date, trading positions and the trend rule using only past data |
+| `tests/test_splits.py` | The test set is the final block; folds are chronological, contiguous and expanding; purge gaps hold; no training label's 21-day window reaches an evaluation row |
+
+The tests use small synthetic prices, so they run without a download. Tests that train networks are skipped
+when PyTorch is not installed.
+
+**Real data.** If you have results from the legacy script (`results_v2`), run `run_experiment.py` with the
+same settings and compare the two folders:
+
+```bash
+python tools/compare_runs.py results_v2 results_modular
+```
+
+Every result file must match exactly; only wall-clock timings are ignored. Exact matches need the same
+machine and library versions, because floating-point results can differ slightly across CPUs and versions.
+
+## Outputs (`./results_modular`)
+
+| File | Contents |
+|---|---|
+| `results_table.csv` | dev and test accuracy, test AUC with 95% bootstrap intervals, per feature set and model |
+| `seed_results.csv`, `test_predictions_by_seed.csv` | test AUC and probabilities of every training seed |
+| `test_predictions.csv` | daily test probabilities, averaged over seeds |
+| `chosen_hyperparameters.csv` | selected settings, epochs and temperature |
+| `calibration.csv` | log loss, Brier score and calibration error |
+| `backtest_metrics.csv`, `backtest_differences.csv`, `backtest_seeds.csv` | trading results and bootstrap intervals |
+| `random_signal_test.csv` | share of matched random signals that do at least as well |
+| `computational_cost.csv`, `stage_timings.csv` | parameters, tuning and training time, speed |
+| `run_info.txt` | hardware, library versions, price-data checksum, run settings |
+| `*.png` | classification, calibration, backtest, architecture and cost figures |
 
 ## Notes on interpretation
 
-- **Accuracy is misleading here.** The test period (2016–2019) has about 70% Up days, so predicting
+- **Accuracy is misleading here.** About 70% of the test period's (2016–2019) days are Up, so predicting
   "Up" every day scores about 70%. Use AUC and the always-Up line instead.
-- **Overlapping labels.** Neighbouring days share most of their 21-day outcome. The ~960 test days
-  therefore hold only about 46 independent months, and confidence intervals are wide (about ±0.12 AUC).
-- **First quick-mode run.** No model's test AUC was reliably different from 0.5, and the Transformer
-  did not beat the LSTM. Both findings agree with the paper's conclusion that price, volume and
-  volatility features carry little predictive information about next-month direction.
-
-## Presentation
-
-[`presentation/CS5715_LSTM_vs_Transformer.pptx`](presentation/CS5715_LSTM_vs_Transformer.pptx) is the
-CS 5715 final presentation of these results, with speaker notes. Slide 6 maps the model onto the original
-Transformer, and slide 12 compares the paper's conditions with this project's.
+- **Overlapping labels.** Neighbouring days share most of their 21-day outcome, so the ~960 test days hold
+  only about 46 independent months and the intervals are wide.
+- **Seeds matter.** A single training run can look far better or worse than the average of several seeds;
+  the results report both.
 
 ## How the Transformer relates to "Attention Is All You Need"
 
-The Transformer here is the **encoder half** of the architecture in Vaswani et al. (2017). It uses multi-head
-scaled dot-product self-attention and a position-wise feed-forward layer, with residual connections and layer
+The Transformer here is the **encoder half** of the architecture in Vaswani et al. (2017): multi-head scaled
+dot-product self-attention and a position-wise feed-forward layer, with residual connections and layer
 normalisation. There is no decoder, because the model outputs one probability rather than a sequence.
 
 | | Vaswani et al. (2017), base model | This project |
 |---|---|---|
-| Structure | Encoder + decoder, 6 layers each | Encoder only, 1–2 layers |
-| Attention | Scaled dot-product, 8 heads | Same mechanism, 4 heads |
-| Width | d_model 512, feed-forward 2,048 | d_model 32–64, feed-forward 2 × d_model |
-| Position information | Sinusoidal (learned embeddings gave near-identical results) | Learned position embeddings |
+| Structure | Encoder + decoder, 6 layers each | Encoder only, 1 layer |
+| Tokens | Words | Last 20 or 60 days of daily channels, plus one context token from the summary features |
+| Attention | Scaled dot-product, 8 heads | Same mechanism, 2–4 heads |
+| Width | d_model 512, feed-forward 2,048 | d_model 16–32, feed-forward 2 × d_model |
+| Position information | Sinusoidal | Sinusoidal |
 | Layer normalisation | After each sub-layer | Before each sub-layer (pre-norm) |
-| Regularisation | Dropout 0.1, label smoothing | Dropout 0.1–0.3, AdamW weight decay |
-| Scale | 65M parameters, 4.5M sentence pairs | ~20k parameters, ~7,000 overlapping daily samples |
+| Training | Label smoothing 0.1, warmup then inverse-square-root learning rate, checkpoint averaging | The same three, plus AdamW weight decay |
+| Scale | 65M parameters, 4.5M sentence pairs | about 3,000–10,000 parameters, a few hundred independent months |
+
+## Data terms
+
+Prices come from Yahoo Finance through `yfinance`. The library is open source, but the data are subject to
+Yahoo's terms, so this repository shares the download procedure rather than the price file.
 
 ## References
 

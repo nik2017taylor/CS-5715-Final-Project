@@ -1,7 +1,11 @@
-numpy
-pandas
+# Exact versions of the environment that produced the presentation's results:
+# Python 3.12.7, Windows 11, CPU only (run_info.txt of the quick run).
+numpy==1.26.4
+pandas==2.3.3
+scikit-learn==1.5.1
+torch==2.15.0
+# Not recorded by that run. run_info.txt now records them; pin them in the same
+# environment with:  python tools/pin_requirements.py
 scipy
-scikit-learn
 matplotlib
 yfinance
-torch
