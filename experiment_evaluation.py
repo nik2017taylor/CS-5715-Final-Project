@@ -143,17 +143,40 @@ def print_tables(res_df, ci, y_test, y_dev_majority, models):
 
 
 def print_transformer_comparisons(res_df, boot_vals, models):
-    """Prints paired bootstrap tests of the Transformer's test AUC against each other learner."""
-    if "Transformer" not in models:
+    """Prints paired bootstrap tests of each Transformer's test AUC against the other learners."""
+    pairs = [("Transformer", other) for other in models if other not in ("Transformer", "Transformer-matched")]
+    pairs += [("Transformer-matched", other) for other in ["Baseline", "LSTM", "Transformer"]]
+    pairs = [(a, b) for a, b in pairs if a in models and b in models]
+    if not pairs:
         return
     log("\nTRANSFORMER vs OTHER MODELS: test AUC difference, paired block bootstrap")
-    for other in [m for m in models if m != "Transformer"]:
+    for a, other in pairs:
         for mid in res_df.index:
-            d = boot_vals[(mid, "Transformer")] - boot_vals[(mid, other)]
+            d = boot_vals[(mid, a)] - boot_vals[(mid, other)]
             d = d[~np.isnan(d)]
-            diff = res_df.loc[mid, "Transformer_test_auc"] - res_df.loc[mid, f"{other}_test_auc"]
-            log(f"  Model {mid} vs {other:<9}: {diff:+.3f}  95% CI [{np.percentile(d, 2.5):+.3f}, "
+            diff = res_df.loc[mid, f"{a}_test_auc"] - res_df.loc[mid, f"{other}_test_auc"]
+            label = f"Model {mid} vs {other:<9}" if a == "Transformer" else f"Model {mid} matched vs {other:<11}"
+            log(f"  {label}: {diff:+.3f}  95% CI [{np.percentile(d, 2.5):+.3f}, "
                 f"{np.percentile(d, 97.5):+.3f}]  share > 0: {100 * np.mean(d > 0):.0f}%")
+
+
+def paired_auc_differences(res_df, boot_vals, models) -> pd.DataFrame:
+    """Paired bootstrap tests of test AUC between learners, as a table for the paper."""
+    pairs = [("Transformer", "LSTM"), ("Transformer", "Baseline"), ("LSTM", "Baseline"),
+             ("Transformer-matched", "LSTM"), ("Transformer-matched", "Transformer"),
+             ("Transformer-matched", "Baseline")]
+    rows = []
+    for a, b in pairs:
+        if a not in models or b not in models:
+            continue
+        for mid in res_df.index:
+            d = boot_vals[(mid, a)] - boot_vals[(mid, b)]
+            d = d[~np.isnan(d)]
+            rows.append(dict(model=mid, comparison=f"{a} - {b}",
+                             auc_diff=res_df.loc[mid, f"{a}_test_auc"] - res_df.loc[mid, f"{b}_test_auc"],
+                             ci_low=np.percentile(d, 2.5), ci_high=np.percentile(d, 97.5),
+                             share_positive=float(np.mean(d > 0))))
+    return pd.DataFrame(rows)
 
 
 def write_result_tables(output_dir, res_df, preds, seed_preds, params, dates_test, y_test):

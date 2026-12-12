@@ -12,7 +12,7 @@ from experiment_evaluation import block_bootstrap_indices, brier, calibration_er
 
 def model_columns(pred: pd.DataFrame) -> tuple[list[int], list[str]]:
     """Model ids and learners present in a test-predictions table (columns like 'model7_LSTM')."""
-    cols = [c for c in pred.columns if re.fullmatch(r"model\d+_(Baseline|LSTM|Transformer)", c)]
+    cols = [c for c in pred.columns if re.fullmatch(r"model\d+_(Baseline|LSTM|Transformer|Transformer-matched)", c)]
     ids = sorted({int(c.split("_")[0][5:]) for c in cols})
     learners = [m for m in LEARNERS if any(c.endswith("_" + m) for c in cols)]
     return ids, learners
@@ -147,10 +147,16 @@ def run_backtest(pred, pred_seeds, price, model_ids, learners, n_random, setting
         rows.append(row)
     table = pd.DataFrame(rows)
 
-    # random-signal check (same time invested and number of switches)
+    # random-signal check (same time invested and number of switches). The strategies
+    # added or changed by the method fixes draw after the presentation's strategies, so
+    # the fixes leave the LSTM's and Transformer's random-signal results unchanged.
     rng = np.random.default_rng(settings.seed)
+    late = {"Transformer-matched"} | ({"Baseline"} if settings.baseline_exclude_constant else set())
+    draw_order = ([k for k in strategies if not (isinstance(k, tuple) and k[1] in late)] +
+                  [k for k in strategies if isinstance(k, tuple) and k[1] in late])
     rand_rows, rand_draws = [], {}
-    for key, pos in strategies.items():
+    for key in draw_order:
+        pos = strategies[key]
         if key == "Buy & hold":
             continue
         mid, m = (key if isinstance(key, tuple) else ("-", key))
@@ -193,7 +199,11 @@ def run_backtest(pred, pred_seeds, price, model_ids, learners, n_random, setting
     diff_rows = []
     for mid in model_ids:
         for a, b in [("Transformer", "LSTM"), ("LSTM", "Buy & hold"), ("Transformer", "Buy & hold"),
-                     ("LSTM", "Trend rule"), ("Transformer", "Trend rule")]:
+                     ("LSTM", "Trend rule"), ("Transformer", "Trend rule"),
+                     ("Transformer-matched", "LSTM"), ("Transformer-matched", "Transformer"),
+                     ("Transformer-matched", "Buy & hold"), ("Baseline", "Buy & hold")]:
+            if a == "Baseline" and not settings.baseline_exclude_constant:
+                continue                                  # not part of the presentation's run
             ka = (mid, a)
             kb = b if b in ("Buy & hold", "Trend rule") else (mid, b)
             if ka not in rets or kb not in rets:

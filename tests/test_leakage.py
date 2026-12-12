@@ -112,7 +112,7 @@ def test_baseline_never_uses_test_or_purged_labels(synthetic_prices, model_id):
 
 
 @pytest.mark.skipif(not HAVE_TORCH, reason="PyTorch is not installed")
-@pytest.mark.parametrize("kind", ["LSTM", "Transformer"])
+@pytest.mark.parametrize("kind", ["LSTM", "Transformer", "Transformer-matched"])
 @pytest.mark.parametrize("model_id", [1, 7])
 def test_networks_never_use_test_or_purged_labels(synthetic_prices, kind, model_id):
     """Tuning, temperature scaling and final fits give identical test probabilities when unseen labels change."""

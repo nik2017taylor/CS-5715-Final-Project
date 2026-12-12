@@ -23,7 +23,9 @@ FEATURE_SET_NAMES = {1: "Volatility", 2: "Return", 3: "Volume"}
 FEATURE_SET_SHORT = {1: "Volat.", 2: "Ret.", 3: "Volume"}
 # The paper's seven models: which feature families each one uses.
 MODEL_DEFS = {1: [1], 2: [2], 3: [3], 4: [1, 2], 5: [1, 3], 6: [2, 3], 7: [1, 2, 3]}
-LEARNERS = ["Baseline", "LSTM", "Transformer"]
+LEARNERS = ["Baseline", "LSTM", "Transformer", "Transformer-matched"]
+# "Transformer-matched" is the input ablation: the same Transformer, but its tokens are the
+# LSTM's inputs (the summary features, one token per day) and it has no context token.
 
 # The paper's Table 1, for side-by-side comparison.
 # model: (LSTM dev acc, LSTM test acc, base dev acc, base test acc, LSTM AUC, base AUC)
@@ -67,6 +69,9 @@ class ExperimentSettings:
     feature_sets: list = field(default_factory=lambda: [1, 2, 3, 4, 5, 6, 7])
     run_lstm: bool = True
     run_transformer: bool = True
+    # Method fixes (December 2026). Set both to False to reproduce the presentation's run.
+    baseline_exclude_constant: bool = True       # never select a baseline that predicts a constant
+    run_matched_transformer: bool = True         # input ablation: Transformer on the LSTM's inputs
     seed: int = 42
     n_bootstrap: int = 1000                      # bootstrap replicates for the AUC intervals
     run_mode: str = "quick"

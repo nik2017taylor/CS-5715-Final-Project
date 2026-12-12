@@ -42,8 +42,8 @@ from experiment_compat import sklearn, sklearn_in_use
 from experiment_config import LEARNERS, ExperimentSettings, log
 from experiment_cost import CostTracker, report_cost, write_run_info
 from experiment_data import build_dataset, feature_set_inputs, load_prices, make_splits
-from experiment_evaluation import (auc_intervals, pct, print_tables, print_transformer_comparisons,
-                                   summarise_learner, write_result_tables)
+from experiment_evaluation import (auc_intervals, paired_auc_differences, pct, print_tables,
+                                   print_transformer_comparisons, summarise_learner, write_result_tables)
 from experiment_models import run_baseline, run_nn
 from experiment_plots import plot_architectures, plot_backtest, plot_calibration, plot_classification, plot_cost
 from torch_runtime import DEVICE, HAVE_TORCH, torch
@@ -56,6 +56,8 @@ RUN_MODE = "quick"                  # "quick", "standard" or "full"
 FEATURE_SETS_TO_RUN = [1, 2, 3, 4, 5, 6, 7]
 RUN_LSTM = True
 RUN_TRANSFORMER = True
+RUN_MATCHED_TRANSFORMER = True      # input ablation: the Transformer on the LSTM's inputs
+BASELINE_EXCLUDE_CONSTANT = True    # False reproduces the presentation's baseline
 ANALYSIS_ONLY = False               # True: redo the analysis from OUTPUT_DIR without retraining
 
 OUTPUT_DIR = "results_modular"
@@ -69,7 +71,8 @@ SEED = 42
 def make_settings() -> ExperimentSettings:
     """Settings from the constants above; every other value is in experiment_config.py."""
     return ExperimentSettings(run_mode=RUN_MODE, feature_sets=list(FEATURE_SETS_TO_RUN), run_lstm=RUN_LSTM,
-                              run_transformer=RUN_TRANSFORMER, output_dir=OUTPUT_DIR, data_dir=DATA_DIR,
+                              run_transformer=RUN_TRANSFORMER, run_matched_transformer=RUN_MATCHED_TRANSFORMER,
+                              baseline_exclude_constant=BASELINE_EXCLUDE_CONSTANT, output_dir=OUTPUT_DIR, data_dir=DATA_DIR,
                               local_csv=LOCAL_CSV, use_synthetic_data=USE_SYNTHETIC_DATA,
                               use_sklearn=USE_SKLEARN, seed=SEED)
 
@@ -97,15 +100,18 @@ def print_dataset_summary(prices, data, y, n_dev, folds, test_idx):
 def train_all_feature_sets(data, fs_cols, daily_cols, y, n_dev, folds, test_idx, settings, tracker, t_start):
     """Fits the baseline, LSTM and Transformer on every feature set, in the legacy order.
 
-    The order matters for exact reproduction: the networks' setting draws share one
-    random generator, and scikit-learn's SAGA solver reads NumPy's global random state,
-    which every network fit reseeds.
+    The order matters for exact reproduction: the LSTM's and Transformer's setting draws
+    share one random generator, and scikit-learn's SAGA solver reads NumPy's global
+    random state, which every network fit reseeds. The matched-input Transformer draws
+    its settings from a generator of its own, so adding it leaves every other result
+    unchanged.
     """
-    preset = settings.preset
     rng = np.random.default_rng(settings.seed)
+    rng_matched = np.random.default_rng([settings.seed, 1])
     np.random.seed(settings.seed)
     run_lstm = settings.run_lstm and HAVE_TORCH
     run_tf = settings.run_transformer and HAVE_TORCH
+    run_matched = settings.run_matched_transformer and HAVE_TORCH
     y_test = y[test_idx]
     records, preds, seed_preds, params = [], {}, {}, {}
     for mid in settings.feature_sets:
@@ -119,6 +125,9 @@ def train_all_feature_sets(data, fs_cols, daily_cols, y, n_dev, folds, test_idx,
         if run_tf:
             learners.append(("Transformer",
                              lambda: run_nn("Transformer", X, Xd, y, folds, n_dev, test_idx, settings, rng)))
+        if run_matched:
+            learners.append(("Transformer-matched", lambda: run_nn("Transformer-matched", X, Xd, y, folds, n_dev,
+                                                                   test_idx, settings, rng_matched)))
         for name, fit in learners:
             with tracker.stage(f"Model {mid}: {name if name != 'Baseline' else 'baseline'}"):
                 out = fit()
@@ -167,11 +176,13 @@ def main(settings: ExperimentSettings | None = None) -> None:
     t_start = time.time()
     tracker = CostTracker()
     os.makedirs(settings.output_dir, exist_ok=True)
-    if (settings.run_lstm or settings.run_transformer) and not HAVE_TORCH:
+    if (settings.run_lstm or settings.run_transformer or settings.run_matched_transformer) and not HAVE_TORCH:
         log("PyTorch is not installed: running the logistic baseline only (pip install torch).")
     if HAVE_TORCH:
         log(f"PyTorch {torch.__version__} on {DEVICE}")
     log(f"Run mode: {settings.run_mode} {settings.preset};  volume features: {settings.volume_feature}")
+    log(f"Baseline excludes constant predictors: {settings.baseline_exclude_constant};  "
+        f"matched-input Transformer: {settings.run_matched_transformer}")
     log("Logistic regression and scalers: " + (f"scikit-learn {sklearn.__version__}"
                                                if sklearn_in_use(settings.use_sklearn)
                                                else "built-in NumPy versions (scikit-learn not used)"))
@@ -200,6 +211,8 @@ def main(settings: ExperimentSettings | None = None) -> None:
                                       n_bootstrap=settings.n_bootstrap, seed=settings.seed)
     print_tables(res_df, ci, y_test, y_dev_majority, models)
     print_transformer_comparisons(res_df, boot_vals, models)
+    paired_auc_differences(res_df, boot_vals, models).to_csv(
+        os.path.join(settings.output_dir, "auc_differences.csv"), index=False)
     pred_df, seed_df, hp_df, seed_auc = write_result_tables(settings.output_dir, res_df, preds, seed_preds, params,
                                                             data.index[test_idx], y_test)
     with tracker.stage("Classification figures"):

@@ -9,6 +9,24 @@ The code is the modular version of `legacy/stock_lstm_transformer_v2.py`, the sc
 presentation's results. With the same data, settings and library versions it produces identical results;
 the regression tests in `tests/` check this.
 
+## Method fixes (December 2026)
+
+Two changes to the presentation's method, both on by default. Neither changes the LSTM's or the
+Transformer's results; `tests/test_fixes.py` checks this bit for bit.
+
+1. **The baseline can no longer be a constant.** Settings were chosen by mean validation AUC minus half its
+   spread across folds. A logistic regression whose L1 penalty shrinks every coefficient to zero predicts
+   the same probability every day: its AUC is exactly 0.5 with no spread, so the rule preferred it to any
+   real model with a noisy AUC above 0.5. In the presentation's run this happened on all seven feature
+   sets, so the "baseline" was the always-Up rule. Settings that predict a constant on any validation fold
+   are now excluded (unless every setting does). Set `BASELINE_EXCLUDE_CONSTANT = False` to reproduce the
+   presentation.
+2. **Matched-input ablation.** The LSTM reads the 69 summary features; the Transformer reads raw daily
+   channels plus a context token, so a difference between them could come from the inputs rather than the
+   architecture. `Transformer-matched` is the same Transformer reading exactly the LSTM's inputs (one
+   summary-feature token per day, no context token). It draws its settings from its own random generator,
+   so adding it leaves every other result unchanged. Set `RUN_MATCHED_TRANSFORMER = False` to skip it.
+
 ## Repository layout
 
 | File | Contents |
@@ -54,8 +72,8 @@ wheel on Windows runs on the CPU, which is all this project needs. Without PyTor
 ## Reproducing the results
 
 1. Open `run_experiment.py` in Spyder and press **F5** (or run `python run_experiment.py`). The defaults are
-   the presentation's run: `RUN_MODE = "quick"`, all seven feature sets, seed 42. It takes about 25 minutes
-   on a laptop CPU.
+   the presentation's run (`RUN_MODE = "quick"`, all seven feature sets, seed 42) plus the two method fixes.
+   It takes about 35–40 minutes on a laptop CPU; without the matched Transformer, about 25.
 2. The first run downloads `^GSPC` from Yahoo Finance (1980-01-01 to 2019-12-01, end date exclusive) and
    caches it in `./data`. Later runs, and the legacy script, read the same cache. `run_info.txt` records the
    cache file's SHA-256 checksum, so you can tell whether two runs used the same snapshot.
@@ -86,6 +104,7 @@ pytest tests -m "not slow"   # skip the two end-to-end runs
 | `tests/test_regression.py` | Exact equality with `legacy/stock_lstm_transformer_v2.py`: features, labels and splits; every score; the baseline, LSTM and Transformer on **each of the seven feature sets** (tuning, temperature scaling and multi-seed refits); calibration and backtest; and a full end-to-end run of both scripts that must write identical result files |
 | `tests/test_leakage.py` | No information from after date t is used at t: features and labels under perturbation of later prices, scalers fitted on training rows only, models unaffected by test-period and purged labels, Transformer windows ending on the forecast date, trading positions and the trend rule using only past data |
 | `tests/test_splits.py` | The test set is the final block; folds are chronological, contiguous and expanding; purge gaps hold; no training label's 21-day window reaches an evaluation row |
+| `tests/test_fixes.py` | The baseline never predicts a constant (and falls back correctly), the matched Transformer reads the LSTM's inputs without a context token and trains on every feature set, and a run with both fixes reproduces the legacy LSTM and Transformer results bit for bit |
 
 The tests use small synthetic prices, so they run without a download. Tests that train networks are skipped
 when PyTorch is not installed.
@@ -94,10 +113,12 @@ when PyTorch is not installed.
 same settings and compare the two folders:
 
 ```bash
-python tools/compare_runs.py results_v2 results_modular
+python tools/compare_runs.py results_v2 results_modular --learners LSTM Transformer
 ```
 
-Every result file must match exactly; only wall-clock timings are ignored. Exact matches need the same
+With the method fixes on (the default), compare only the LSTM and Transformer: they must match exactly,
+while the baseline and the matched Transformer are new. With both fixes off, compare everything (drop
+`--learners`). Only wall-clock timings are ignored. Exact matches need the same
 machine and library versions, because floating-point results can differ slightly across CPUs and versions.
 
 ## Outputs (`./results_modular`)
@@ -105,6 +126,7 @@ machine and library versions, because floating-point results can differ slightly
 | File | Contents |
 |---|---|
 | `results_table.csv` | dev and test accuracy, test AUC with 95% bootstrap intervals, per feature set and model |
+| `auc_differences.csv` | paired bootstrap tests of test-AUC differences between learners |
 | `seed_results.csv`, `test_predictions_by_seed.csv` | test AUC and probabilities of every training seed |
 | `test_predictions.csv` | daily test probabilities, averaged over seeds |
 | `chosen_hyperparameters.csv` | selected settings, epochs and temperature |

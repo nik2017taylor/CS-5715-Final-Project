@@ -20,6 +20,13 @@ def run_baseline(X, y, folds, n_dev, test_idx, settings: ExperimentSettings) -> 
     metric minus ``select_std_penalty`` times its spread across folds; ties go to the
     higher validation accuracy. Scalers are fitted on training rows only.
 
+    With ``baseline_exclude_constant``, settings whose validation predictions are
+    constant on any fold (all coefficients shrunk to zero) are not eligible. A constant
+    model has an AUC of exactly 0.5 with no spread, so the mean-minus-spread rule would
+    otherwise prefer it to any real model with a noisy AUC above 0.5; it is the
+    always-Up rule, which is reported separately. If every setting is constant, the
+    rule falls back to all of them.
+
     Returns:
         Validation scores, test probabilities, chosen settings and computational cost.
     """
@@ -29,16 +36,21 @@ def run_baseline(X, y, folds, n_dev, test_idx, settings: ExperimentSettings) -> 
     n_fits = 0
     for scaler, C, l1 in product(settings.logreg_scalers, settings.logreg_c, settings.logreg_l1_ratio):
         res = np.full((len(folds), 2), np.nan)
+        constant = False
         for f, (tr, va) in enumerate(folds):
             sc = make_scaler(scaler, use_sklearn=settings.use_sklearn).fit(X[tr])
             m = make_logreg(C, l1, use_sklearn=settings.use_sklearn).fit(sc.transform(X[tr]), y[tr])
             n_fits += 1
             pv = m.predict_proba(sc.transform(X[va]))[:, 1]
+            constant = constant or bool(np.ptp(pv) == 0)
             res[f] = acc_score(y[va], pv), auc_score(y[va], pv)
         rows.append(dict(scaler=scaler, C=C, l1_ratio=l1, dev_acc=np.nanmean(res[:, 0]),
                          dev_auc=np.nanmean(res[:, 1]), dev_auc_sd=np.nanstd(res[:, 1]),
-                         score=selection_score(res[:, mcol], settings.select_std_penalty)))
-    best = pd.DataFrame(rows).sort_values(["score", "dev_acc"], ascending=False).iloc[0]
+                         score=selection_score(res[:, mcol], settings.select_std_penalty), constant=constant))
+    trials = pd.DataFrame(rows)
+    if settings.baseline_exclude_constant and not trials["constant"].all():
+        trials = trials[~trials["constant"]]
+    best = trials.sort_values(["score", "dev_acc"], ascending=False).iloc[0]
     tune_s = time.perf_counter() - t_tune
     dev = np.arange(n_dev)
     t0 = time.perf_counter()
@@ -73,15 +85,28 @@ def scale_on(arr: np.ndarray, fit_idx: np.ndarray, *, use_sklearn: bool) -> np.n
     return make_scaler("standard", use_sklearn=use_sklearn).fit(arr[fit_idx]).transform(arr).astype(np.float32)
 
 
+NETWORKS = ["LSTM", "Transformer", "Transformer-matched"]
+
+
+def network_inputs(kind: str, X: np.ndarray, Xd: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The (summary, daily-token) inputs a network reads.
+
+    The matched-input Transformer reads exactly what the LSTM reads: the summary
+    features, one token per day, and no separate context token.
+    """
+    return (X, X) if kind == "Transformer-matched" else (X, Xd)
+
+
 def trainer_for(kind: str, settings: ExperimentSettings):
-    """The training function of 'LSTM' or 'Transformer', with its fixed settings bound."""
+    """The training function of a network kind, with its fixed settings bound."""
     if kind == "LSTM":
         from experiment_lstm import train_lstm
         return train_lstm
     from experiment_transformer import train_transformer
     return partial(train_transformer, train_stride=settings.tf_train_stride,
                    label_smoothing=settings.label_smoothing, warmup_epochs=settings.warmup_epochs,
-                   ckpt_average=settings.ckpt_average, use_context_token=settings.use_context_token)
+                   ckpt_average=settings.ckpt_average,
+                   use_context_token=settings.use_context_token and kind == "Transformer")
 
 
 def run_nn(kind, X, Xd, y, folds, n_dev, test_idx, settings: ExperimentSettings, rng) -> dict:
@@ -101,7 +126,10 @@ def run_nn(kind, X, Xd, y, folds, n_dev, test_idx, settings: ExperimentSettings,
     """
     if not HAVE_TORCH:
         raise RuntimeError("PyTorch is needed to train the neural networks")
+    if kind not in NETWORKS:
+        raise ValueError(f"Unknown network {kind!r}; expected one of {NETWORKS}")
     preset = settings.preset
+    X, Xd = network_inputs(kind, X, Xd)
     train_fn = trainer_for(kind, settings)
     space = settings.lstm_space if kind == "LSTM" else settings.tf_space
     n_trials = preset["lstm_trials" if kind == "LSTM" else "tf_trials"]

@@ -7,12 +7,18 @@ Usage::
 
     python tools/compare_runs.py results_v2 results_modular          # exact match
     python tools/compare_runs.py results_v2 results_modular --rtol 1e-9
+    python tools/compare_runs.py results_v2 results_modular --learners LSTM Transformer
+
+``--learners`` compares only those learners (and the buy-and-hold and trend-rule
+benchmarks). Use it to check that the method fixes, which change the baseline and add
+the matched-input Transformer, left the LSTM's and Transformer's results unchanged.
 
 Exit code 0 when the folders match, 1 otherwise.
 """
 
 import argparse
 import os
+import re
 import sys
 
 import numpy as np
@@ -23,6 +29,8 @@ RESULT_FILES = [
     "chosen_hyperparameters.csv", "calibration.csv", "backtest_metrics.csv", "backtest_seeds.csv",
     "backtest_differences.csv", "random_signal_test.csv", "computational_cost.csv",
 ]
+ALL_LEARNERS = ["Baseline", "LSTM", "Transformer", "Transformer-matched"]
+BENCHMARKS = {"Buy & hold", "Trend rule"}
 # Columns of computational_cost.csv that do not depend on wall-clock time.
 COST_KEEP = ["model", "learner", "test_days", "parameters", "tuning_fits", "tuning_epochs", "final_seeds",
              "final_epochs"]
@@ -41,9 +49,27 @@ def load(folder: str, name: str):
     return df
 
 
+def keep_learners(df: pd.DataFrame, learners) -> pd.DataFrame:
+    """Rows and columns of ``df`` that belong to ``learners`` or to the benchmarks."""
+    if learners is None or len(df.columns) == 0:
+        return df
+    keep = set(learners) | BENCHMARKS
+    dropped = [m for m in ALL_LEARNERS if m not in keep]
+    if "learner" in df.columns:
+        df = df[df["learner"].isin(keep)]
+    if "comparison" in df.columns:
+        df = df[df["comparison"].map(lambda c: all(side.strip() in keep for side in c.split(" - ")))]
+    pattern = re.compile(r"^(?:model\d+_)?(" + "|".join(map(re.escape, dropped)) + r")(?:_|$)") if dropped else None
+    if pattern is not None:
+        df = df[[c for c in df.columns if not pattern.match(c)]]
+    return df.reset_index(drop=True)
+
+
 def compare_frames(a: pd.DataFrame, b: pd.DataFrame, rtol: float, atol: float) -> list[str]:
     """Differences between two tables: shape, columns, text cells and numbers."""
     problems = []
+    if len(a) == 0 and len(b) == 0:
+        return problems                       # both empty (e.g. no comparisons in a baseline-only run)
     if list(a.columns) != list(b.columns):
         return [f"columns differ: {list(a.columns)} vs {list(b.columns)}"]
     if a.shape != b.shape:
@@ -63,8 +89,8 @@ def compare_frames(a: pd.DataFrame, b: pd.DataFrame, rtol: float, atol: float) -
     return problems
 
 
-def compare_folders(reference: str, candidate: str, rtol: float = 0.0, atol: float = 0.0) -> dict:
-    """Compares the result CSVs of two folders.
+def compare_folders(reference: str, candidate: str, rtol: float = 0.0, atol: float = 0.0, learners=None) -> dict:
+    """Compares the result CSVs of two folders (only ``learners`` and the benchmarks, if given).
 
     Returns:
         ``{file name: list of problems}`` for every result file found in either folder;
@@ -78,7 +104,7 @@ def compare_folders(reference: str, candidate: str, rtol: float = 0.0, atol: flo
         if a is None or b is None:
             report[name] = [f"only in {'candidate' if a is None else 'reference'}"]
             continue
-        report[name] = compare_frames(a, b, rtol, atol)
+        report[name] = compare_frames(keep_learners(a, learners), keep_learners(b, learners), rtol, atol)
     return report
 
 
@@ -88,8 +114,10 @@ def main(argv=None) -> int:
     parser.add_argument("candidate", help="folder from run_experiment.py, e.g. results_modular")
     parser.add_argument("--rtol", type=float, default=0.0, help="relative tolerance (default: exact)")
     parser.add_argument("--atol", type=float, default=0.0, help="absolute tolerance (default: exact)")
+    parser.add_argument("--learners", nargs="+", choices=ALL_LEARNERS,
+                        help="compare only these learners (and the benchmarks)")
     args = parser.parse_args(argv)
-    report = compare_folders(args.reference, args.candidate, args.rtol, args.atol)
+    report = compare_folders(args.reference, args.candidate, args.rtol, args.atol, args.learners)
     if not report:
         print("No result files found.")
         return 1

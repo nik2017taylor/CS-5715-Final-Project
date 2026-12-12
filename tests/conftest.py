@@ -49,9 +49,20 @@ def synthetic_csv(tmp_path_factory, synthetic_prices):
     return str(path)
 
 
-@pytest.fixture
-def settings():
-    s = ExperimentSettings()
+def tiny_settings(**overrides) -> ExperimentSettings:
+    s = ExperimentSettings(**overrides)
     s.mode_presets["tiny"] = dict(TINY_PRESET)
     s.run_mode = "tiny"
     return s
+
+
+@pytest.fixture
+def settings():
+    """Settings of the presentation's run (method fixes off), for comparisons with the legacy script."""
+    return tiny_settings(baseline_exclude_constant=False, run_matched_transformer=False)
+
+
+@pytest.fixture
+def fixed_settings():
+    """Current defaults: the baseline excludes constant predictors and the matched Transformer runs."""
+    return tiny_settings()

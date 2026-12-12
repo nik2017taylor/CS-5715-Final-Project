@@ -12,7 +12,7 @@ from experiment_config import LEARNERS, MODEL_DEFS
 from torch_runtime import HAVE_TORCH
 
 COLORS = {"Buy & hold": "#8a8a8a", "Trend rule": "#4d4d4d", "Baseline": "#257de0",
-          "LSTM": "#f47230", "Transformer": "#00b894"}
+          "LSTM": "#f47230", "Transformer": "#00b894", "Transformer-matched": "#6c5ce7"}
 FILLS = {"LSTM": "#fde3d5", "Transformer": "#d4f3ec", "io": "#efefef"}
 INK, INK_2, GRID = "#191919", "#666666", "#e6e6e6"
 plt.rcParams.update({"axes.edgecolor": INK_2, "axes.labelcolor": INK, "xtick.color": INK_2,
